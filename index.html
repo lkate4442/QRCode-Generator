@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>QR Code 產生器</title>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
   <style>
     * {
       margin: 0;
@@ -110,6 +110,40 @@
       box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
     }
 
+    .color-row {
+      display: flex;
+      gap: 24px;
+      width: 100%;
+      justify-content: center;
+    }
+
+    .color-picker {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .color-picker label {
+      font-size: 14px;
+      font-weight: 500;
+      color: #555;
+    }
+
+    .color-picker input[type="color"] {
+      -webkit-appearance: none;
+      border: 2px solid #e0e0e0;
+      border-radius: 8px;
+      width: 40px;
+      height: 40px;
+      padding: 2px;
+      cursor: pointer;
+      transition: border-color 0.2s;
+    }
+
+    .color-picker input[type="color"]:hover {
+      border-color: #4361ee;
+    }
+
     .hint {
       font-size: 13px;
       color: #999;
@@ -121,6 +155,16 @@
     <h1>QR Code 產生器</h1>
     <div class="input-wrapper">
       <textarea id="text-input" placeholder="輸入網址或任何文字..."></textarea>
+    </div>
+    <div class="color-row">
+      <div class="color-picker">
+        <label>前景色</label>
+        <input type="color" id="color-dark" value="#1a1a2e">
+      </div>
+      <div class="color-picker">
+        <label>背景色</label>
+        <input type="color" id="color-light" value="#ffffff">
+      </div>
     </div>
     <canvas id="qr-canvas"></canvas>
     <div class="btn-group">
@@ -134,24 +178,59 @@
   <script>
     const input = document.getElementById('text-input');
     const canvas = document.getElementById('qr-canvas');
+    const colorDarkInput = document.getElementById('color-dark');
+    const colorLightInput = document.getElementById('color-light');
+    const CELL_SIZE = 8;
+    const MARGIN = 2;
     let debounceTimer;
     let currentText = '';
 
+    function getDark() { return colorDarkInput.value; }
+    function getLight() { return colorLightInput.value; }
+
+    colorDarkInput.addEventListener('input', () => { if (currentText) generate(currentText); });
+    colorLightInput.addEventListener('input', () => { if (currentText) generate(currentText); });
+
+    function makeQR(text) {
+      const qr = qrcode(0, 'M');
+      qr.addData(text);
+      qr.make();
+      return qr;
+    }
+
+    function drawToCanvas(qr) {
+      const count = qr.getModuleCount();
+      const size = count * CELL_SIZE + MARGIN * 2 * CELL_SIZE;
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = getLight();
+      ctx.fillRect(0, 0, size, size);
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            ctx.fillStyle = getDark();
+            ctx.fillRect(
+              (c + MARGIN) * CELL_SIZE,
+              (r + MARGIN) * CELL_SIZE,
+              CELL_SIZE,
+              CELL_SIZE
+            );
+          }
+        }
+      }
+    }
+
     function generate(text) {
       if (!text.trim()) {
-        const ctx = canvas.getContext('2d');
         canvas.width = 0;
         canvas.height = 0;
-        ctx.clearRect(0, 0, 0, 0);
         currentText = '';
         return;
       }
       currentText = text;
-      QRCode.toCanvas(canvas, text, {
-        width: 256,
-        margin: 2,
-        color: { dark: '#1a1a2e', light: '#ffffff' }
-      });
+      const qr = makeQR(text);
+      drawToCanvas(qr);
     }
 
     input.addEventListener('input', () => {
@@ -159,39 +238,61 @@
       debounceTimer = setTimeout(() => generate(input.value), 300);
     });
 
+    function buildSVG(text) {
+      const qr = makeQR(text);
+      const count = qr.getModuleCount();
+      const cellSize = 10;
+      const margin = cellSize * MARGIN;
+      const size = count * cellSize + margin * 2;
+      let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${size} ${size}" width="${size}" height="${size}">`;
+      svg += `<rect width="${size}" height="${size}" fill="${getLight()}"/>`;
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            svg += `<rect x="${c * cellSize + margin}" y="${r * cellSize + margin}" width="${cellSize}" height="${cellSize}" fill="${getDark()}"/>`;
+          }
+        }
+      }
+      svg += '</svg>';
+      return svg;
+    }
+
     function download(format) {
       if (!currentText) return;
 
       if (format === 'svg') {
-        QRCode.toString(currentText, {
-          type: 'svg',
-          width: 512,
-          margin: 2,
-          color: { dark: '#1a1a2e', light: '#ffffff' }
-        }, (err, svgStr) => {
-          if (err) return;
-          const blob = new Blob([svgStr], { type: 'image/svg+xml' });
-          triggerDownload(blob, 'qrcode.svg');
-        });
+        const svgStr = buildSVG(currentText);
+        const blob = new Blob([svgStr], { type: 'image/svg+xml' });
+        triggerDownload(blob, 'qrcode.svg');
         return;
+      }
+
+      // For PNG/JPG, render a high-res canvas
+      const qr = makeQR(currentText);
+      const count = qr.getModuleCount();
+      const hiRes = 16;
+      const hiMargin = hiRes * MARGIN;
+      const hiSize = count * hiRes + hiMargin * 2;
+      const offscreen = document.createElement('canvas');
+      offscreen.width = hiSize;
+      offscreen.height = hiSize;
+      const ctx = offscreen.getContext('2d');
+      ctx.fillStyle = getLight();
+      ctx.fillRect(0, 0, hiSize, hiSize);
+      for (let r = 0; r < count; r++) {
+        for (let c = 0; c < count; c++) {
+          if (qr.isDark(r, c)) {
+            ctx.fillStyle = getDark();
+            ctx.fillRect(c * hiRes + hiMargin, r * hiRes + hiMargin, hiRes, hiRes);
+          }
+        }
       }
 
       const mime = format === 'png' ? 'image/png' : 'image/jpeg';
       const ext = format === 'png' ? 'png' : 'jpg';
-
-      QRCode.toDataURL(currentText, {
-        width: 512,
-        margin: 2,
-        type: mime,
-        quality: 0.95,
-        color: { dark: '#1a1a2e', light: '#ffffff' }
-      }, (err, url) => {
-        if (err) return;
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'qrcode.' + ext;
-        a.click();
-      });
+      offscreen.toBlob(blob => {
+        triggerDownload(blob, 'qrcode.' + ext);
+      }, mime, 0.95);
     }
 
     function triggerDownload(blob, filename) {
@@ -203,7 +304,7 @@
       URL.revokeObjectURL(url);
     }
 
-    // Generate a default QR code on load
+    // Default QR code on load
     input.value = 'https://example.com';
     generate(input.value);
   </script>
